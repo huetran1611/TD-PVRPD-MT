@@ -1,0 +1,131 @@
+{
+  "status": "JobSolveStatus.OPTIMAL_SOLUTION",
+  "objective_Cmax": 1328.1379361391973,
+  "total_wait_time": 2384.868430128813,
+  "routes_tech": [
+    {
+      "tech": 0,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          1
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 1180.4928742613588,
+      "trip_time": 1180.4928742613588
+    }
+  ],
+  "routes_drone": [
+    {
+      "drone": 0,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          4
+        ],
+        [
+          4,
+          3
+        ],
+        [
+          3,
+          5
+        ],
+        [
+          5,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 750.1003295621472,
+      "trip_time": 750.1003295621472,
+      "return_energy": 772363.8101551889,
+      "energy_cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 2,
+      "arcs": [
+        [
+          0,
+          6
+        ],
+        [
+          6,
+          0
+        ]
+      ],
+      "start_time": 750.1003295621472,
+      "return_time": 1328.1379361391973,
+      "trip_time": 578.0376065770502,
+      "return_energy": 688848.8271036834,
+      "energy_cap": 7200000.0
+    }
+  ],
+  "waiting_times": {
+    "1": 373.97397810714654,
+    "2": 744.1492536203867,
+    "3": 340.9060597871997,
+    "4": 461.33362856110546,
+    "5": 205.48670676445,
+    "6": 259.0188032885251
+  },
+  "energies": [
+    {
+      "drone": 0,
+      "trip": 1,
+      "energy": 772363.8101551889,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 2,
+      "energy": 688848.8271036834,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 3,
+      "energy": 0.0,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 4,
+      "energy": 0.0,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 5,
+      "energy": 0.0,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 6,
+      "energy": 0.0,
+      "cap": 7200000.0
+    }
+  ],
+  "model_stats": {
+    "constraints": 3517,
+    "variables": 7387,
+    "binary": 600,
+    "continuous": 6787
+  },
+  "precompute_time_sec": 0.002,
+  "solve_time_sec": 233.17,
+  "instance": "D:\\HueTT\\prepare for Phd\\Soict_2024_D2d2_extend\\code_heuristic_tu\\milp_time_depentdent\\instance_time_dependent\\6.10.4.txt"
+}

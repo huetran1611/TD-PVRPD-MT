@@ -1,0 +1,118 @@
+{
+  "status": "JobSolveStatus.OPTIMAL_SOLUTION",
+  "objective_Cmax": 2159.6534890227827,
+  "total_wait_time": 5311.731914847374,
+  "routes_tech": [],
+  "routes_drone": [
+    {
+      "drone": 0,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          3
+        ],
+        [
+          3,
+          4
+        ],
+        [
+          4,
+          2
+        ],
+        [
+          2,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 2159.6534890227827,
+      "trip_time": 2159.6534890227827,
+      "return_energy": 2686124.835269236,
+      "energy_cap": 7200000.0
+    },
+    {
+      "drone": 1,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          5
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          6,
+          1
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 1734.54370888287,
+      "trip_time": 1734.54370888287,
+      "return_energy": 2079577.2942436363,
+      "energy_cap": 7200000.0
+    }
+  ],
+  "waiting_times": {
+    "1": 257.985359542123,
+    "2": 577.6160771710884,
+    "3": 1640.9065955399697,
+    "4": 1020.0955113005671,
+    "5": 1134.591534100828,
+    "6": 680.536837192798
+  },
+  "energies": [
+    {
+      "drone": 0,
+      "trip": 1,
+      "energy": 2686124.835269236,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 1,
+      "trip": 1,
+      "energy": 2079577.2942436363,
+      "cap": 7200000.0
+    }
+  ],
+  "solution_available": true,
+  "selected_arc_counts": {
+    "technician": 0,
+    "drone": 8
+  },
+  "extraction_warnings": [],
+  "model_stats": {
+    "constraints": 7022,
+    "variables": 14491,
+    "binary": 1200,
+    "continuous": 13291
+  },
+  "solve_details": {
+    "status": "integer optimal solution",
+    "time": 1389.0,
+    "problem_type": "MILP",
+    "mip_relative_gap": 0.0,
+    "best_bound": 2159.6534890227827,
+    "nb_nodes_processed": 145064,
+    "nb_iterations": 5065870
+  },
+  "memory_start_mb": {
+    "rss_mb": 99.629,
+    "peak_rss_mb": 255.777,
+    "private_mb": 85.906
+  },
+  "memory_end_mb": {
+    "rss_mb": 102.84,
+    "peak_rss_mb": 301.77,
+    "private_mb": 93.824
+  },
+  "precompute_time_sec": 0.006,
+  "solve_time_sec": 1389.904,
+  "instance": "d:\\HueTT\\prepare for Phd\\Soict_2024_D2d2_extend\\Time_Dependent_PVRPD\\milp_time_depentdent\\result\\6cust_2truck_2drone_w4\\instance_variants\\6.20.3.truck2.drone2.txt"
+}

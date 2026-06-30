@@ -1,0 +1,33 @@
+==================== RESULT ====================
+Instance: d:\HueTT\prepare for Phd\Soict_2024_D2d2_extend\Time_Dependent_PVRPD\milp_time_depentdent\result\6cust_2truck_2drone_w4\instance_variants\6.5.2.truck2.drone2.txt
+Status  : JobSolveStatus.OPTIMAL_SOLUTION
+Cmax    : 618.4668 s
+Sum(Wi) : 1675.0491 s
+Model   : {'constraints': 7022, 'variables': 14767, 'binary': 1200, 'continuous': 13567}
+Solution object: True
+Selected arcs  : {'technician': 0, 'drone': 8}
+Solve details  : {'status': 'integer optimal, tolerance', 'time': 212.78100000000268, 'problem_type': 'MILP', 'mip_relative_gap': 5.7088303382605245e-05, 'best_bound': 618.4315080220954, 'nb_nodes_processed': 25725, 'nb_iterations': 827767}
+
+-- Technician Routes --
+  No technician route extracted.
+
+-- Drone Routes --
+  Drone 0, Trip 1: 0 -> 6 -> 3 -> 2 -> 1 -> 0  [Trip t=618.47s, Start=0.00s, End=618.47s, Eret=512467.79/7200000.0]
+  Drone 1, Trip 1: 0 -> 5 -> 4 -> 0  [Trip t=557.13s, Start=0.00s, End=557.13s, Eret=582858.09/7200000.0]
+
+-- Waiting Times (per customer) --
+  Customer 1: 128.71
+  Customer 2: 237.53
+  Customer 3: 338.02
+  Customer 4: 155.08
+  Customer 5: 359.61
+  Customer 6: 456.11
+
+-- Drone Trip Energies --
+  Drone 0, Trip 1: 512467.79 / 7200000.0
+  Drone 1, Trip 1: 582858.09 / 7200000.0
+
+Precompute time: 0.0 s
+Total solve time: 213.634 s
+Memory start: {'rss_mb': 98.594, 'peak_rss_mb': 257.414, 'private_mb': 87.68}
+Memory end  : {'rss_mb': 122.801, 'peak_rss_mb': 257.414, 'private_mb': 116.781}

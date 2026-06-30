@@ -1,0 +1,116 @@
+{
+  "status": "JobSolveStatus.OPTIMAL_SOLUTION",
+  "objective_Cmax": 973.9329785723926,
+  "total_wait_time": 2526.296050032269,
+  "routes_tech": [
+    {
+      "tech": 0,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          4
+        ],
+        [
+          4,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 952.2416328371503,
+      "trip_time": 952.2416328371503
+    }
+  ],
+  "routes_drone": [
+    {
+      "drone": 0,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          3
+        ],
+        [
+          3,
+          5
+        ],
+        [
+          5,
+          6
+        ],
+        [
+          6,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 973.9329785723926,
+      "trip_time": 973.9329785723926,
+      "return_energy": 992363.3076548915,
+      "energy_cap": 7200000.0
+    }
+  ],
+  "waiting_times": {
+    "1": 508.49993195991465,
+    "2": 741.0022452695896,
+    "3": 439.3150529769449,
+    "4": 417.9900523183351,
+    "5": 306.45585196340573,
+    "6": 113.03291554407917
+  },
+  "energies": [
+    {
+      "drone": 0,
+      "trip": 1,
+      "energy": 992363.3076548915,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 2,
+      "energy": 0.0,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 3,
+      "energy": 0.0,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 4,
+      "energy": 0.0,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 5,
+      "energy": 0.0,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 0,
+      "trip": 6,
+      "energy": 0.0,
+      "cap": 7200000.0
+    }
+  ],
+  "model_stats": {
+    "constraints": 3517,
+    "variables": 7387,
+    "binary": 600,
+    "continuous": 6787
+  },
+  "precompute_time_sec": 0.003,
+  "solve_time_sec": 161.794,
+  "instance": "D:\\HueTT\\prepare for Phd\\Soict_2024_D2d2_extend\\code_heuristic_tu\\milp_time_depentdent\\instance_time_dependent\\6.5.4.txt"
+}

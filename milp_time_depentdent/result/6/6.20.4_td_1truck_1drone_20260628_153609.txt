@@ -1,0 +1,32 @@
+==================== RESULT ====================
+Instance: D:\HueTT\prepare for Phd\Soict_2024_D2d2_extend\code_heuristic_tu\milp_time_depentdent\instance_time_dependent\6.20.4.txt
+Status  : JobSolveStatus.OPTIMAL_SOLUTION
+Cmax    : 3416.0888 s
+Sum(Wi) : 6232.8022 s
+Model   : {'constraints': 3517, 'variables': 7243, 'binary': 600, 'continuous': 6643}
+
+-- Technician Routes --
+  Tech 0, Trip 1: 0 -> 3 -> 0  [Trip t=3273.22s, Start=0.00s, End=3273.22s]
+
+-- Drone Routes --
+  Drone 0, Trip 1: 0 -> 4 -> 1 -> 5 -> 6 -> 0  [Trip t=2372.20s, Start=0.00s, End=2372.20s, Eret=2891827.92/7200000.0]
+  Drone 0, Trip 2: 0 -> 2 -> 0  [Trip t=1043.88s, Start=2372.20s, End=3416.09s, Eret=1313591.00/7200000.0]
+
+-- Waiting Times (per customer) --
+  Customer 1: 1097.54
+  Customer 2: 491.94
+  Customer 3: 1914.47
+  Customer 4: 1761.45
+  Customer 5: 746.60
+  Customer 6: 220.79
+
+-- Drone Trip Energies --
+  Drone 0, Trip 1: 2891827.92 / 7200000.0
+  Drone 0, Trip 2: 1313591.00 / 7200000.0
+  Drone 0, Trip 3: 0.00 / 7200000.0
+  Drone 0, Trip 4: 0.00 / 7200000.0
+  Drone 0, Trip 5: 0.00 / 7200000.0
+  Drone 0, Trip 6: 7200000.00 / 7200000.0
+
+Precompute time: 0.003 s
+Total solve time: 356.252 s

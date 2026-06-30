@@ -1,0 +1,145 @@
+{
+  "status": "JobSolveStatus.OPTIMAL_SOLUTION",
+  "objective_Cmax": 936.1643636919721,
+  "total_wait_time": 2054.757165561686,
+  "routes_tech": [
+    {
+      "tech": 0,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          2
+        ],
+        [
+          2,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 936.1643636919721,
+      "trip_time": 936.1643636919721
+    },
+    {
+      "tech": 1,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          4
+        ],
+        [
+          4,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 379.1392681134615,
+      "trip_time": 379.1392681134615
+    }
+  ],
+  "routes_drone": [
+    {
+      "drone": 0,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          3
+        ],
+        [
+          3,
+          6
+        ],
+        [
+          6,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 913.3190279660607,
+      "trip_time": 913.3190279660607,
+      "return_energy": 1065188.0925785482,
+      "energy_cap": 7200000.0
+    },
+    {
+      "drone": 1,
+      "trip": 1,
+      "arcs": [
+        [
+          0,
+          5
+        ],
+        [
+          5,
+          1
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "start_time": 0.0,
+      "return_time": 796.5901170376726,
+      "trip_time": 796.5901170376726,
+      "return_energy": 914824.0293205468,
+      "energy_cap": 7200000.0
+    }
+  ],
+  "waiting_times": {
+    "1": 184.21059273443325,
+    "2": 432.2410860880394,
+    "3": 536.2638027066283,
+    "4": 159.56963405673076,
+    "5": 526.7098925256225,
+    "6": 215.76215745023183
+  },
+  "energies": [
+    {
+      "drone": 0,
+      "trip": 1,
+      "energy": 1065188.0925785482,
+      "cap": 7200000.0
+    },
+    {
+      "drone": 1,
+      "trip": 1,
+      "energy": 914824.0293205468,
+      "cap": 7200000.0
+    }
+  ],
+  "solution_available": true,
+  "selected_arc_counts": {
+    "technician": 4,
+    "drone": 6
+  },
+  "extraction_warnings": [],
+  "model_stats": {
+    "constraints": 7022,
+    "variables": 14767,
+    "binary": 1200,
+    "continuous": 13567
+  },
+  "solve_details": {
+    "status": "integer optimal solution",
+    "time": 330.4219999999914,
+    "problem_type": "MILP",
+    "mip_relative_gap": 0.0,
+    "best_bound": 936.1643636919721,
+    "nb_nodes_processed": 39695,
+    "nb_iterations": 1284479
+  },
+  "memory_start_mb": {
+    "rss_mb": 87.93,
+    "peak_rss_mb": 87.93,
+    "private_mb": 78.562
+  },
+  "memory_end_mb": {
+    "rss_mb": 98.371,
+    "peak_rss_mb": 255.777,
+    "private_mb": 88.773
+  },
+  "precompute_time_sec": 0.002,
+  "solve_time_sec": 330.826,
+  "instance": "d:\\HueTT\\prepare for Phd\\Soict_2024_D2d2_extend\\Time_Dependent_PVRPD\\milp_time_depentdent\\result\\6cust_2truck_2drone_w4\\instance_variants\\6.10.3.truck2.drone2.txt"
+}
