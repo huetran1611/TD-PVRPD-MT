@@ -1,0 +1,8 @@
+/results/
+/input/
+/starts.json
+/runs.csv
+/pending.txt
+/__pycache__/
+/.venv/
+/cplex.log
