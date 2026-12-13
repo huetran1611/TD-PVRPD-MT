@@ -3,6 +3,10 @@ name: MILP V1 with VI1–VI3
 on:
   workflow_dispatch:
     inputs:
+      customer_count:
+        description: Optional dataset size (for example 50)
+        type: string
+        required: false
       instance:
         description: Optional instance filter (for example 6.5.1)
         type: string
@@ -29,12 +33,16 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Read configurations from MILP.xlsx
+      - name: Plan selected instances and fleets
         id: matrix
         env:
+          MILP_CUSTOMER_COUNT: ${{ inputs.customer_count }}
           MILP_INSTANCE: ${{ inputs.instance }}
         run: |
           plan_args=(--matrix --workbook MILP.xlsx --version 1)
+          if [[ -n "$MILP_CUSTOMER_COUNT" ]]; then
+            plan_args+=(--customer-count "$MILP_CUSTOMER_COUNT")
+          fi
           if [[ -n "$MILP_INSTANCE" ]]; then
             plan_args+=(--instance "$MILP_INSTANCE")
           fi
@@ -69,6 +77,7 @@ jobs:
       max-parallel: 40
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
+      MILP_CUSTOMER_COUNT: ${{ inputs.customer_count }}
       MILP_INSTANCE: ${{ matrix.instance }}
       MILP_TRUCKS: ${{ matrix.trucks }}
       MILP_DRONES: ${{ matrix.drones }}
@@ -100,14 +109,13 @@ jobs:
           fi
           out_dir="$RUNNER_TEMP/milp-result"
           printf 'MILP_RESULTS=%s\n' "$out_dir" >> "$GITHUB_ENV"
-          python -u milp_time_depentdent/run_vi_experiment.py \
-            --workbook MILP.xlsx \
-            --version 1 \
-            --instance "$MILP_INSTANCE" \
-            --trucks "$MILP_TRUCKS" \
-            --drones "$MILP_DRONES" \
-            --time-limit-cap 17700 \
-            --out-dir "$out_dir"
+          solve_args=(--workbook MILP.xlsx --version 1 --instance "$MILP_INSTANCE")
+          if [[ -n "$MILP_CUSTOMER_COUNT" ]]; then
+            solve_args+=(--customer-count "$MILP_CUSTOMER_COUNT")
+          fi
+          python -u milp_time_depentdent/run_vi_experiment.py "${solve_args[@]}" \
+            --trucks "$MILP_TRUCKS" --drones "$MILP_DRONES" \
+            --time-limit-cap 17700 --out-dir "$out_dir"
 
       - name: Upload MILP results
         if: always() && env.MILP_RESULTS != ''

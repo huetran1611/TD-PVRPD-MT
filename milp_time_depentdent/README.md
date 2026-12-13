@@ -79,8 +79,11 @@ phép IBM yêu cầu API key, đặt secret `CPLEX_STUDIO_KEY` trong repo chạy
 workflow tương ứng.
 
 Sau khi mỗi workflow có mặt trên nhánh mặc định của repo tương ứng, chạy
-thủ công trong **Actions**. Nhập `6.5.1` để chạy thử hai cấu hình đội xe
-hoặc để trống để chạy cả 96 cấu hình của phiên bản đó. Mỗi workflow cho
+thủ công trong **Actions**. Để trống `customer_count` để dùng các cấu hình
+trong `MILP.xlsx`, hoặc nhập `50` để chạy 16 instance 50 khách với hai đội
+xe `(1,1)` và `(2,2)`. Trường `instance` lọc theo tên trong tập đã chọn.
+V1 đọc MIP Start trong workbook theo đúng khóa cấu hình. Các cấu hình
+không có nghiệm lưu chạy từ đầu. Mỗi workflow cho
 tối đa 40 job giải song song, một luồng CPLEX mỗi job và giới hạn job 300
 phút. V1 có MIP Start giữ giới hạn CPLEX 600 giây. Các lượt dài chạy CPLEX
 tối đa 17.700 giây để dành thời gian chuẩn bị và tải kết quả. Kết quả từng

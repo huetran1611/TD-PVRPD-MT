@@ -123,6 +123,25 @@ def read_cases(workbook):
     return list(cases.values())
 
 
+def select_cases(workbook, customer_count):
+    cases = read_cases(workbook)
+    if customer_count is None:
+        return cases
+
+    saved = {(case.instance, case.trucks, case.drones): case for case in cases}
+    pattern = re.compile(rf"{customer_count}\.\d+\.\d+\.txt")
+    instances = sorted(
+        path.stem for path in INSTANCES.glob(f"{customer_count}.*.txt")
+        if path.is_file() and pattern.fullmatch(path.name)
+    )
+    selected = []
+    for instance in instances:
+        for trucks, drones in ((1, 1), (2, 2)):
+            key = (instance, trucks, drones)
+            selected.append(saved.get(key) or Case(instance, trucks, drones, None, None))
+    return selected
+
+
 def export_initial(executable, instance, case):
     run = subprocess.run(
         [str(executable), str(instance), str(case.trucks), str(case.drones)],
@@ -217,9 +236,10 @@ def main():
     parser.add_argument("--workbook", type=Path, default=HERE.parent / "MILP.xlsx")
     parser.add_argument("--out-dir", type=Path)
     parser.add_argument("--version", choices=["1", "2", "both"], default="both")
-    parser.add_argument("--instance", action="append", help="Select an instance from the workbook")
-    parser.add_argument("--trucks", type=int, help="Select the number of trucks from the workbook")
-    parser.add_argument("--drones", type=int, help="Select the number of drones from the workbook")
+    parser.add_argument("--customer-count", type=int, help="Select this instance size with fleets (1,1) and (2,2)")
+    parser.add_argument("--instance", action="append", help="Filter the selected instances by name")
+    parser.add_argument("--trucks", type=int, help="Filter the selected configurations by truck count")
+    parser.add_argument("--drones", type=int, help="Filter the selected configurations by drone count")
     parser.add_argument("--time-limit-cap", type=int, help="Optional CPLEX limit in seconds below the experiment limits")
     parser.add_argument("--v4-source", type=Path, default=V4_SOURCE)
     parser.add_argument("--compiler", default="g++")
@@ -228,11 +248,14 @@ def main():
     mode.add_argument("--matrix", action="store_true", help="Emit the GitHub Actions matrix as JSON")
     args = parser.parse_args()
 
-    cases = read_cases(args.workbook)
+    if args.customer_count is not None and args.customer_count <= 0:
+        parser.error("--customer-count must be positive")
+
+    cases = select_cases(args.workbook, args.customer_count)
     if args.instance:
         cases = [case for case in cases if case.instance in args.instance]
         if set(args.instance) != {case.instance for case in cases}:
-            parser.error("An --instance value was not found in the workbook")
+            parser.error("An --instance value was not found in the selected dataset")
     if args.trucks is not None:
         cases = [case for case in cases if case.trucks == args.trucks]
     if args.drones is not None:
