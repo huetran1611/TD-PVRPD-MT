@@ -92,14 +92,6 @@ def _get_memory_usage_mb() -> Dict[str, Any]:
     return usage
 
 
-def _var_value(var, default=0.0):
-    try:
-        val = var.solution_value
-    except Exception:
-        return default
-    return default if val is None else val
-
-
 def load_data(config_path, instance_path):
     import re
 
@@ -452,6 +444,7 @@ def solve(
     drone_count: Optional[int] = None,
     stop_requested=None,
     solve_started=None,
+    checkpoint=None,
 ) -> Dict[str, Any]:
     t0 = time.time()
     config, num_technicians, num_drones, customer_raw_data = load_data(config_path, instance_path)
@@ -1011,28 +1004,23 @@ def solve(
     if cplex_memory_emphasis:
         mdl.parameters.emphasis.memory.set(1)
 
-    status = None
-    obj_value = None
-    total_wait_time = None
-    routes_tech: List[Dict[str, Any]] = []
-    routes_drone: List[Dict[str, Any]] = []
-    waiting_times: Dict[int, float] = {}
-    energies: List[Dict[str, Any]] = []
-    extraction_warnings: List[str] = []
-    solution_available = False
-    selected_tech_arcs = 0
-    selected_drone_arcs = 0
-    memory_start_mb = _get_memory_usage_mb()
-
-    try:
-        solution = _solve_with_stop_request(mdl, verbose, stop_requested, solve_started)
-        status = mdl.get_solve_status()
+    def extract_solution(solution):
+        obj_value = None
+        total_wait_time = None
+        routes_tech: List[Dict[str, Any]] = []
+        routes_drone: List[Dict[str, Any]] = []
+        waiting_times: Dict[int, float] = {}
+        energies: List[Dict[str, Any]] = []
+        extraction_warnings: List[str] = []
         solution_available = solution is not None
-        if solution is not None:
-            obj_value = _var_value(Cmax_var)
-            total_wait_time = sum(_var_value(W_vars[i]) for i in C_customers_idx if i in W_vars)
-            selected_tech_arcs = sum(1 for var in X_vars.values() if _var_value(var) > 0.5)
-            selected_drone_arcs = sum(1 for var in Y_vars.values() if _var_value(var) > 0.5)
+        selected_tech_arcs = 0
+        selected_drone_arcs = 0
+        if solution_available:
+            value = solution.get_value
+            obj_value = value(Cmax_var)
+            total_wait_time = sum(value(W_vars[i]) for i in C_customers_idx if i in W_vars)
+            selected_tech_arcs = sum(1 for var in X_vars.values() if value(var) > 0.5)
+            selected_drone_arcs = sum(1 for var in Y_vars.values() if value(var) > 0.5)
 
             trip_map_tech = {k: {} for k in K_techs_idx}
             trip_map_drone = {d: {} for d in D_drones_idx}
@@ -1040,7 +1028,7 @@ def solve(
             for k in K_techs_idx:
                 disp = 0
                 for r in RT_trips_idx:
-                    u = _var_value(Utech_trip[k, r]) if (k, r) in Utech_trip else 0
+                    u = value(Utech_trip[k, r]) if (k, r) in Utech_trip else 0
                     if u and u > 0.5:
                         disp += 1
                         trip_map_tech[k][r] = disp
@@ -1048,7 +1036,7 @@ def solve(
             for d in D_drones_idx:
                 disp = 0
                 for r in R_trips_idx:
-                    u = _var_value(Udrone_trip[d, r]) if (d, r) in Udrone_trip else 0
+                    u = value(Udrone_trip[d, r]) if (d, r) in Udrone_trip else 0
                     if u and u > 0.5:
                         disp += 1
                         trip_map_drone[d][r] = disp
@@ -1056,7 +1044,7 @@ def solve(
             for k in K_techs_idx:
                 for r in RT_trips_idx:
                     try_depart = sum(
-                        _var_value(X_vars[0, j, k, r]) for j in C_customers_idx if (0, j, k, r) in X_vars
+                        value(X_vars[0, j, k, r]) for j in C_customers_idx if (0, j, k, r) in X_vars
                     )
                     if try_depart > 0.5:
                         route = []
@@ -1064,7 +1052,7 @@ def solve(
                         for _ in range(num_customers + 3):
                             nxt = None
                             for j in N_nodes_idx:
-                                if current != j and (current, j, k, r) in X_vars and _var_value(X_vars[current, j, k, r]) > 0.5:
+                                if current != j and (current, j, k, r) in X_vars and value(X_vars[current, j, k, r]) > 0.5:
                                     nxt = j
                                     break
                             if nxt is None:
@@ -1074,8 +1062,8 @@ def solve(
                             if current == 0:
                                 break
                         if route:
-                            start_t = float(_var_value(S_dep_tech_vars[0, k, r])) if (0, k, r) in S_dep_tech_vars else 0.0
-                            ret_t = float(_var_value(A_ret_tech_vars[k, r])) if (k, r) in A_ret_tech_vars else None
+                            start_t = float(value(S_dep_tech_vars[0, k, r])) if (0, k, r) in S_dep_tech_vars else 0.0
+                            ret_t = float(value(A_ret_tech_vars[k, r])) if (k, r) in A_ret_tech_vars else None
                             routes_tech.append(
                                 {
                                     "tech": k,
@@ -1089,14 +1077,14 @@ def solve(
 
             for d in D_drones_idx:
                 for r in R_trips_idx:
-                    try_depart = sum(_var_value(Y_vars[0, j, d, r]) for j in C_A_idx if (0, j, d, r) in Y_vars)
+                    try_depart = sum(value(Y_vars[0, j, d, r]) for j in C_A_idx if (0, j, d, r) in Y_vars)
                     if try_depart > 0.5:
                         route = []
                         current = 0
                         for _ in range(len(C_A_idx) + 3):
                             nxt = None
                             for j in N_minus_CT_idx:
-                                if current != j and (current, j, d, r) in Y_vars and _var_value(Y_vars[current, j, d, r]) > 0.5:
+                                if current != j and (current, j, d, r) in Y_vars and value(Y_vars[current, j, d, r]) > 0.5:
                                     nxt = j
                                     break
                             if nxt is None:
@@ -1106,8 +1094,8 @@ def solve(
                             if current == 0:
                                 break
                         if route:
-                            start_t = float(_var_value(S_drone_vars[0, d, r])) if (0, d, r) in S_drone_vars else 0.0
-                            ret_t = float(_var_value(A_ret_drone_vars[d, r])) if (d, r) in A_ret_drone_vars else None
+                            start_t = float(value(S_drone_vars[0, d, r])) if (0, d, r) in S_drone_vars else 0.0
+                            ret_t = float(value(A_ret_drone_vars[d, r])) if (d, r) in A_ret_drone_vars else None
                             routes_drone.append(
                                 {
                                     "drone": d,
@@ -1116,29 +1104,68 @@ def solve(
                                     "start_time": start_t,
                                     "return_time": ret_t,
                                     "trip_time": (ret_t - start_t) if (ret_t is not None) else None,
-                                    "return_energy": float(_var_value(E_ret_drone_vars[d, r])) if (d, r) in E_ret_drone_vars else None,
+                                    "return_energy": float(value(E_ret_drone_vars[d, r])) if (d, r) in E_ret_drone_vars else None,
                                     "energy_cap": float(E_drone),
                                 }
                             )
 
             for i in C_customers_idx:
                 if i in W_vars:
-                    waiting_times[i] = float(_var_value(W_vars[i]))
+                    waiting_times[i] = float(value(W_vars[i]))
 
             for d in D_drones_idx:
                 for r in R_trips_idx:
-                    if (d, r) in E_ret_drone_vars and _var_value(Udrone_trip[d, r]) > 0.5:
-                        energies.append({"drone": d, "trip": r, "energy": float(_var_value(E_ret_drone_vars[d, r])), "cap": float(E_drone)})
+                    if (d, r) in E_ret_drone_vars and value(Udrone_trip[d, r]) > 0.5:
+                        energies.append({"drone": d, "trip": r, "energy": float(value(E_ret_drone_vars[d, r])), "cap": float(E_drone)})
 
             if selected_tech_arcs and not routes_tech:
                 extraction_warnings.append("Technician arcs were selected, but no technician route was extracted from depot arcs.")
             if selected_drone_arcs and not routes_drone:
                 extraction_warnings.append("Drone arcs were selected, but no drone route was extracted from depot arcs.")
-        else:
-            status_text = str(status).lower()
-            if "feasible" in status_text or "optimal" in status_text:
-                extraction_warnings.append("Solver status suggests a solution, but docplex returned no solution object.")
+        return {
+            "objective_Cmax": float(obj_value) if obj_value is not None else None,
+            "total_wait_time": float(total_wait_time) if total_wait_time is not None else None,
+            "routes_tech": routes_tech,
+            "routes_drone": routes_drone,
+            "waiting_times": waiting_times,
+            "energies": energies,
+            "solution_available": solution_available,
+            "selected_arc_counts": {
+                "technician": selected_tech_arcs,
+                "drone": selected_drone_arcs,
+            },
+            "extraction_warnings": extraction_warnings,
+        }
 
+    if checkpoint is not None:
+        from docplex.mp.progress import ProgressClock, SolutionListener
+
+        class IncumbentWriter(SolutionListener):
+            best = math.inf
+
+            def notify_solution(self, sol):
+                if sol.objective_value >= self.best:
+                    return
+                progress = self.current_progress_data
+                bound = progress.best_bound if progress else None
+                if bound is not None and (not math.isfinite(bound) or abs(bound) >= 1e20):
+                    bound = None
+                try:
+                    checkpoint(extract_solution(sol), bound, time.time() - t0)
+                    self.best = sol.objective_value
+                except Exception as error:
+                    print(f"Checkpoint failed: {error}", flush=True)
+
+        mdl.add_progress_listener(IncumbentWriter(ProgressClock.Objective, absdiff=1e-12, reldiff=0))
+
+    memory_start_mb = _get_memory_usage_mb()
+    extracted = extract_solution(None)
+    try:
+        solution = _solve_with_stop_request(mdl, verbose, stop_requested, solve_started)
+        status = mdl.get_solve_status()
+        extracted = extract_solution(solution)
+        if solution is None and ("feasible" in str(status).lower() or "optimal" in str(status).lower()):
+            extracted["extraction_warnings"].append("Solver status suggests a solution, but docplex returned no solution object.")
     except DOcplexException as e:
         status = f"CPLEX Error: {e}"
     except Exception as e:
@@ -1181,19 +1208,8 @@ def solve(
         best_bound = None
     result = {
         "status": str(status),
-        "objective_Cmax": float(obj_value) if obj_value is not None else None,
+        **extracted,
         "best_bound": best_bound,
-        "total_wait_time": float(total_wait_time) if total_wait_time is not None else None,
-        "routes_tech": routes_tech,
-        "routes_drone": routes_drone,
-        "waiting_times": waiting_times,
-        "energies": energies,
-        "solution_available": solution_available,
-        "selected_arc_counts": {
-            "technician": selected_tech_arcs,
-            "drone": selected_drone_arcs,
-        },
-        "extraction_warnings": extraction_warnings,
         "model_stats": stats,
         "solve_details": solve_details,
         "memory_start_mb": memory_start_mb,

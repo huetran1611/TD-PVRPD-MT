@@ -71,7 +71,7 @@ jobs:
     name: V1 - ${{ matrix.instance }} - ${{ matrix.trucks }}T ${{ matrix.drones }}D
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 320
     strategy:
       fail-fast: false
       max-parallel: 40
@@ -82,6 +82,9 @@ jobs:
       MILP_TRUCKS: ${{ matrix.trucks }}
       MILP_DRONES: ${{ matrix.drones }}
     steps:
+      - name: Reserve five minutes for shutdown and result upload
+        run: echo "MILP_STOP_AT=$(( $(date +%s) + 315 * 60 ))" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5

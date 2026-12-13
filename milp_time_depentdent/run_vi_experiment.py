@@ -7,6 +7,7 @@ import csv
 import json
 import math
 import multiprocessing
+import os
 import posixpath
 import re
 import shutil
@@ -25,7 +26,7 @@ from zipfile import ZipFile
 HERE = Path(__file__).resolve().parent
 CONFIG = HERE / "config_edge_sample.json"
 INSTANCES = HERE / "instance_time_dependent"
-V4_SOURCE = HERE.parents[1] / "src_v4"
+V4_SOURCE = HERE.parent / "src_v4"
 WARM_LIMIT_SECONDS = 600
 LONG_LIMIT_SECONDS = 18000
 ROUTE_PATTERN = re.compile(r"(Truck|Drone)\s+(\d+),\s*trip\s+(\d+):\s*(.*)", re.IGNORECASE)
@@ -33,6 +34,7 @@ SUMMARY_FIELDS = (
     "version", "instance", "trucks", "drones", "time_limit_sec",
     "memory_limit_mib", "peak_rss_mib",
     "start_source", "start_objective", "status", "solution", "objective", "best_bound", "result",
+    "solution_available", "solution_source", "relative_gap", "v4_start_feasible", "start_file",
 )
 
 
@@ -184,6 +186,7 @@ def task_record(case, version, time_limit_cap=None):
         time_limit_sec=limit, start_source=source,
         start_objective=case.workbook_objective if version == 1 else None,
         status="error", solution=None, objective=None, best_bound=None,
+        solution_available=False, solution_source=None, relative_gap=None,
     )
 
 
@@ -191,7 +194,40 @@ def _case_stem(case, version):
     return f"v{version}_{case.instance}_{case.trucks}truck_{case.drones}drone"
 
 
-def _run_case(case, version, output, initializer, time_limit_cap=None, stop_requested=None, solve_started=None):
+def _solution_fields(solved, source):
+    available = solved["solution_available"]
+    return dict(
+        objective=solved["objective_Cmax"], solution_available=available,
+        solution_source=source if available else None,
+        solution={"truck": solved["routes_tech"], "drone": solved["routes_drone"]} if available else None,
+        total_wait_time=solved["total_wait_time"], extraction_warnings=solved["extraction_warnings"],
+    )
+
+
+def _recover_solution(record, result_path):
+    # The heuristic start is useful even if the worker dies during model construction.
+    # Only CPLEX-confirmed incumbents belong in the MILP objective and solution fields.
+    initial = result_path.with_suffix(".initial.json")
+    if record["version"] == 2 and initial.is_file():
+        start = json.loads(initial.read_text(encoding="utf-8"))
+        record.update(start_file=initial.name, start_objective=start["objective"],
+                      v4_start_feasible=start["v4_start_feasible"])
+    checkpoint = result_path.with_suffix(".checkpoint.json")
+    if checkpoint.is_file():
+        saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+        if record["objective"] is None or saved["objective"] < record["objective"]:
+            bound = record.get("best_bound")
+            record.update(saved)
+            if bound is not None:
+                record["best_bound"] = bound
+    obj, bound = record["objective"], record["best_bound"]
+    if obj is not None and bound is not None and bound <= obj + 1e-6:
+        record["relative_gap"] = max(0, obj - bound) / (abs(obj) + 1e-10)
+    return record
+
+
+def _run_case(case, version, output, initializer, time_limit_cap=None, stop_requested=None, solve_started=None,
+              *, node_dir=None):
     from mssvtde_solver_edge_time import solve
 
     record = task_record(case, version, time_limit_cap)
@@ -199,69 +235,114 @@ def _run_case(case, version, output, initializer, time_limit_cap=None, stop_requ
     result_path = output / f"{stem}.json"
     log_path = output / f"{stem}.log"
     record["result"] = result_path.name
+
+    def save_checkpoint(solved, bound, elapsed):
+        snapshot = _solution_fields(solved, "checkpoint")
+        snapshot.update(best_bound=bound, checkpoint_time_sec=elapsed)
+        _write_json(result_path.with_suffix(".checkpoint.json"), snapshot)
+        print(f"{stem}: saved incumbent {snapshot['objective']}", flush=True)
+
     try:
         with log_path.open("w", encoding="utf-8") as log:
             instance = INSTANCES / (case.instance + ".txt")
             start = case.workbook_routes
             if version == 2:
                 start, record["start_objective"], record["v4_start_feasible"] = export_initial(initializer, instance, case)
+                _write_json(result_path.with_suffix(".initial.json"), {
+                    "instance": case.instance, "trucks": case.trucks, "drones": case.drones,
+                    "source": "v4_init", "objective": record["start_objective"],
+                    "v4_start_feasible": record["v4_start_feasible"], "routes": start,
+                })
+            # WorkMem controls when to spill compressed nodes, not total process RSS.
+            node_options = dict(cplex_workmem_mb=1024, cplex_nodefile=3, cplex_workdir=node_dir) if node_dir else {}
             solved = solve(
                 str(output / CONFIG.name), str(instance), time_limit=record["time_limit_sec"],
                 cplex_threads=1, verbose=log, valid_inequalities=True, mip_start_routes=start,
                 truck_count=case.trucks, drone_count=case.drones,
                 stop_requested=stop_requested, solve_started=solve_started,
+                checkpoint=save_checkpoint,
+                **node_options,
             )
         details = solved["solve_details"]
         status = solved["status"]
         if status.startswith("JobSolveStatus.") or status == "None":
             status = details.get("status") or status
         record.update(
-            status=status, objective=solved["objective_Cmax"], best_bound=solved["best_bound"],
-            solution={"truck": solved["routes_tech"], "drone": solved["routes_drone"]}
-            if solved["solution_available"] else None,
-            total_wait_time=solved["total_wait_time"], solve_time_sec=solved["solve_time_sec"],
-            extraction_warnings=solved["extraction_warnings"],
+            status=status, best_bound=solved["best_bound"], solve_time_sec=solved["solve_time_sec"],
+            **_solution_fields(solved, "solver"),
             peak_rss_mib=solved.get("memory_end_mb", {}).get("peak_rss_mb"),
         )
     except Exception as error:
         record["error"] = f"{type(error).__name__}: {error}"
+    _recover_solution(record, result_path)
     _write_json(result_path, record)
     return record
 
 
-def _process_peak_rss_mib(pid):
+def _process_rss_mib(pid):
+    peak = current = 0.0
     try:
         with Path(f"/proc/{pid}/status").open(encoding="ascii", errors="replace") as status:
             for line in status:
                 if line.startswith("VmHWM:"):
-                    return int(line.split()[1]) / 1024
+                    peak = int(line.split()[1]) / 1024
+                elif line.startswith("VmRSS:"):
+                    current = int(line.split()[1]) / 1024
+                    break
     except (FileNotFoundError, ProcessLookupError):
         pass
-    return 0.0
+    return current, max(current, peak)
 
 
 def _run_case_with_memory_limit(case, version, output, initializer, time_limit_cap, *, memory_limit_mib):
+    # Keep node files outside uploaded results and clean up even after a forced stop.
+    with tempfile.TemporaryDirectory(prefix="cplex-nodes-") as node_dir:
+        return _monitor_worker(case, version, output, initializer, time_limit_cap, memory_limit_mib, node_dir)
+
+
+def _monitor_worker(case, version, output, initializer, time_limit_cap, memory_limit_mib, node_dir):
     context = multiprocessing.get_context("spawn")
     stop_requested = context.Event()
     solve_started = context.Event()
     worker = context.Process(
         target=_run_case,
         args=(case, version, output, initializer, time_limit_cap, stop_requested, solve_started),
+        kwargs={"node_dir": node_dir},
     )
     peak_rss = 0.0
     stop_at = None
+    reason = None
+    soft_memory = memory_limit_mib * 15 / 16
+    limit = task_record(case, version, time_limit_cap)["time_limit_sec"]
+    # The workflow deadline also covers model construction and preprocessing.
+    deadline = math.inf
+    if "MILP_STOP_AT" in os.environ:
+        deadline = time.monotonic() + (float(os.environ["MILP_STOP_AT"]) - time.time())
+    solve_deadline = None
     worker.start()
+    next_report = time.monotonic() + 60
     try:
         while worker.is_alive():
-            peak_rss = max(peak_rss, _process_peak_rss_mib(worker.pid))
-            if peak_rss >= memory_limit_mib and stop_at is None:
-                stop_at = time.monotonic()
-                stop_requested.set()
-                print(f"{_case_stem(case, version)}: reached {peak_rss:.1f} MiB RAM", flush=True)
-            if stop_at is not None:
-                # Only a running optimizer can return an incumbent after an abort.
-                if not solve_started.is_set() or time.monotonic() - stop_at >= 5:
-                    break
+            current, peak = _process_rss_mib(worker.pid)
+            peak_rss = max(peak_rss, peak)
+            if time.monotonic() >= next_report:
+                print(f"{_case_stem(case, version)}: RSS {current:.1f} MiB, "
+                      f"peak {peak_rss:.1f} MiB, limit {memory_limit_mib} MiB", flush=True)
+                next_report = time.monotonic() + 60
+            now = time.monotonic()
+            if solve_started.is_set() and solve_deadline is None:
+                solve_deadline = now + limit + 5
+            if stop_at is None:
+                if peak_rss >= soft_memory:
+                    reason = "memory limit exceeded" if peak_rss >= memory_limit_mib else "memory soft limit"
+                elif now >= deadline or (solve_deadline is not None and now >= solve_deadline):
+                    reason = "time limit reached"
+                if reason:
+                    stop_at = now
+                    stop_requested.set()
+                    print(f"{_case_stem(case, version)}: {reason}, peak {peak_rss:.1f} MiB", flush=True)
+            if peak_rss >= memory_limit_mib or (stop_at is not None and now - stop_at >= 60):
+                break
             worker.join(timeout=0.25)
     finally:
         if worker.is_alive():
@@ -282,11 +363,12 @@ def _run_case_with_memory_limit(case, version, output, initializer, time_limit_c
         if stop_at is None:
             record["error"] = f"MILP worker exited with code {exitcode} before writing a result"
     peak_rss = max(peak_rss, record.get("peak_rss_mib") or 0.0)
-    if stop_at is not None or peak_rss >= memory_limit_mib:
+    if reason or peak_rss >= memory_limit_mib:
         if result_path.is_file():
             record["solver_status"] = record["status"]
-        record["status"] = "memory limit exceeded"
+        record["status"] = "memory limit exceeded" if peak_rss >= memory_limit_mib else reason
     record.update(memory_limit_mib=memory_limit_mib, peak_rss_mib=round(peak_rss, 3))
+    _recover_solution(record, result_path)
     _write_json(result_path, record)
     return record
 
@@ -399,6 +481,7 @@ def main():
                     record = task_record(case, version, args.time_limit_cap)
                     record["error"] = f"{type(error).__name__}: {error}"
                     record["result"] = f"{_case_stem(case, version)}.json"
+                    _recover_solution(record, output / record["result"])
                     _write_json(output / record["result"], record)
                 results.append(record)
                 _write_summary(output, results)
