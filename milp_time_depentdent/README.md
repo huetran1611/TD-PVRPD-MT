@@ -7,6 +7,17 @@ Thư mục này dùng để giải các instance truck-drone với vận tốc t
 - Hệ số thời gian theo cạnh và slot: `instance_time_dependent/*.theta_ijl.txt`
 - Tham số drone/cold-chain/truck capacity: `config_edge_sample.json`
 
+Cấu hình mẫu khớp với mặc định C++ v4 cho bộ dữ liệu synthetic. Mỗi khung
+tốc độ xe tải dài 3.600 giây và tải tối đa là 70 kg/chuyến. Drone mang tối
+đa 2,27 kg/chuyến, có pin 7.200.000 J, độ cao bay 50 m và tốc độ bay ngang,
+cất cánh, hạ cánh lần lượt là 31,2928, 15,6464 và 7,8232 m/s. Công suất bay
+là `24.2 * tải_kg + 1329` W. Sau khung cuối, xe tải tiếp tục dùng tốc độ của
+khung đó. MILP tính miền nội suy đủ dài từ dữ liệu của instance.
+
+Hai batch lưu sẵn trong `result/6` và `result/6cust_2truck_2drone_w4` dùng
+khung 1.800 giây. Khi chạy lại theo tham số của các batch đó, hãy thêm
+`"slot_seconds": 1800` vào mục `technician` của bản sao cấu hình lưu cùng batch.
+
 Solver chính là:
 
 ```powershell
@@ -18,6 +29,62 @@ Runner chạy hàng loạt song song là:
 ```powershell
 milp_time_depentdent\run_parallel_fixed_batch.py
 ```
+
+## Thí nghiệm MILP với VI1, VI2 và VI3
+
+Chạy từ thư mục `TD-PVRPD-MT`, với Python có CPLEX và DOcplex. V2 cần
+`g++` để biên dịch chương trình gọi hàm dựng nghiệm của C++ v4. Nếu mã
+C++ nằm ở vị trí khác, dùng `--v4-source` để trỏ đến thư mục chứa
+`tabubu_TimeDependent_v4.cpp` và header của nó.
+
+Cả hai phiên bản đọc trực tiếp instance và hai tệp tốc độ đi kèm trong
+`milp_time_depentdent/instance_time_dependent`. Số xe tải và drone lấy từ
+`MILP.xlsx` và được truyền vào khi chạy. Mỗi cấu hình dùng cùng tệp gốc.
+
+```powershell
+python milp_time_depentdent\run_vi_experiment.py --plan
+python milp_time_depentdent\run_vi_experiment.py
+```
+
+- V1 lấy các tuyến trong hai cột `truck_trip` và `drone_trip` của `MILP.xlsx`
+  theo khóa instance, số truck và số drone. Có tuyến lưu thì nạp MIP Start và
+  giới hạn CPLEX ở 600 giây. Ô tuyến trống thì chạy từ đầu, tối đa 18.000 giây.
+- V2 gọi `generate_initial_solution_v3` của C++ v4 với seed 42 trước bước
+  tabu search, nạp tuyến vào MILP và giới hạn CPLEX ở 18.000 giây.
+- Cả hai dùng VI1, VI2 và VI3. Batch chạy tối đa 5 cấu hình cùng lúc, mỗi
+  cấu hình dùng 1 luồng CPLEX. Có thể chọn riêng `--version 1`,
+  `--version 2` hoặc giới hạn dữ liệu với `--instance 6.5.1`.
+
+Mỗi lượt ghi JSON và log riêng, đồng thời cập nhật `summary.csv` trong
+thư mục kết quả mới. Bốn trường `status`, `solution`, `objective` và
+`best_bound` có mặt trong mọi JSON. Nếu CPLEX chưa tìm được nghiệm khả thi,
+`solution` và `objective` là `null`. Runner vẫn lấy `best_bound` từ CPLEX
+khi có cận, kể cả khi chưa có nghiệm nguyên. Workbook được đọc để lấy tuyến
+ban đầu, còn kết quả mới được ghi vào thư mục batch.
+
+### Chạy từ GitHub Actions
+
+- **V1** dùng `.github/workflows/milp-vi.yml` trong `huetran1611/TD-PVRPD-MT`.
+  `MILP.xlsx`, mã solver, mã C++ v4 trong `src_v4` và dữ liệu instance nằm
+  trên `main` của repo này. Job tổng hợp xuất `milp-summary`.
+- **V2** dùng `.github/workflows/milp-v2.yml` trong
+  `Phuc-Ly-Hong/Chi_Hue_run`. Job chuẩn bị checkout nhánh `main` công khai
+  của `TD-PVRPD-MT`. Các job giải checkout cùng commit đã dùng khi lập kế
+  hoạch. Job tổng hợp xuất artifact `milp-v2-summary`.
+
+Cả hai workflow dùng Ubuntu 24.04 và CPLEX Studio 22.2.0 Linux x86-64 từ
+Google Drive. Job chuẩn bị kiểm tra SHA-256 và giải mô hình kiểm tra 1.001
+biến trước khi lưu runtime vào Actions cache cho các job giải. Nếu giấy
+phép IBM yêu cầu API key, đặt secret `CPLEX_STUDIO_KEY` trong repo chạy
+workflow tương ứng.
+
+Sau khi mỗi workflow có mặt trên nhánh mặc định của repo tương ứng, chạy
+thủ công trong **Actions**. Nhập `6.5.1` để chạy thử hai cấu hình đội xe
+hoặc để trống để chạy cả 96 cấu hình của phiên bản đó. Mỗi workflow cho
+tối đa 40 job giải song song, một luồng CPLEX mỗi job và giới hạn job 300
+phút. V1 có MIP Start giữ giới hạn CPLEX 600 giây. Các lượt dài chạy CPLEX
+tối đa 17.700 giây để dành thời gian chuẩn bị và tải kết quả. Kết quả từng
+job và bảng `summary.csv` được tải lên tab Artifacts của lần chạy tương ứng.
 
 ## Yêu Cầu Môi Trường
 

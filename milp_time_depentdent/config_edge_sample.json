@@ -1,15 +1,15 @@
 ﻿{
     "technician":  {
-                       "horizon_extend_sec":  3600,
-                       "M_t (kg)":  1000
+                       "slot_seconds":  3600,
+                       "M_t (kg)":  70
                    },
     "drone":  {
                   "capacity_kg":  2.27,
                   "energy_capacity_j":  7200000,
                   "speed":  {
-                                "fly_m_per_s":  31.3,
-                                "take_off_m_per_s":  15.6,
-                                "landing_m_per_s":  7.8
+                                "fly_m_per_s":  31.2928,
+                                "take_off_m_per_s":  15.6464,
+                                "landing_m_per_s":  7.8232
                             },
                   "flight_height_m":  50,
                   "power_model":  {

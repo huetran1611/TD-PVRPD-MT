@@ -1,0 +1,167 @@
+name: MILP V1 with VI1–VI3
+
+on:
+  workflow_dispatch:
+    inputs:
+      instance:
+        description: Optional instance filter (for example 6.5.1)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan MILP jobs and prepare CPLEX
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      matrix: ${{ steps.matrix.outputs.value }}
+      count: ${{ steps.matrix.outputs.count }}
+      runtime_cache_key: ${{ env.CPLEX_RUNTIME_CACHE_KEY }}
+    env:
+      CPLEX_RUNTIME_CACHE_KEY: cplex-22.2-linux-cp312-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Read configurations from MILP.xlsx
+        id: matrix
+        env:
+          MILP_INSTANCE: ${{ inputs.instance }}
+        run: |
+          plan_args=(--matrix --workbook MILP.xlsx --version 1)
+          if [[ -n "$MILP_INSTANCE" ]]; then
+            plan_args+=(--instance "$MILP_INSTANCE")
+          fi
+          matrix_json=$(python -u milp_time_depentdent/run_vi_experiment.py "${plan_args[@]}")
+          count=$(jq '.include | length' <<< "$matrix_json")
+          if (( count > 256 )); then
+            echo "GitHub Actions supports at most 256 matrix jobs. Selected $count." >&2
+            exit 1
+          fi
+          printf 'value=%s\ncount=%s\n' "$matrix_json" "$count" >> "$GITHUB_OUTPUT"
+          echo "Planned $count MILP jobs"
+
+      - name: Prepare and test the CPLEX 22.2 runtime
+        env:
+          CPLEX_STUDIO_KEY: ${{ secrets.CPLEX_STUDIO_KEY }}
+          CPLEX_STUDIO_KEY_SERVER: https://scx-cos.docloud.ibm.com/cos/query/v1/apikeys
+        run: bash .github/scripts/prepare-cplex-linux.sh "$RUNNER_TEMP/cplex-runtime.tar.gz"
+
+      - name: Share the tested runtime with solver jobs
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/cplex-runtime.tar.gz
+          key: ${{ env.CPLEX_RUNTIME_CACHE_KEY }}
+
+  solve:
+    name: V1 - ${{ matrix.instance }} - ${{ matrix.trucks }}T ${{ matrix.drones }}D
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 40
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      MILP_INSTANCE: ${{ matrix.instance }}
+      MILP_TRUCKS: ${{ matrix.trucks }}
+      MILP_DRONES: ${{ matrix.drones }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/cplex-runtime.tar.gz
+          key: ${{ needs.plan.outputs.runtime_cache_key }}
+          fail-on-cache-miss: true
+
+      - name: Solve one MILP configuration
+        env:
+          CPLEX_STUDIO_KEY: ${{ secrets.CPLEX_STUDIO_KEY }}
+          CPLEX_STUDIO_KEY_SERVER: https://scx-cos.docloud.ibm.com/cos/query/v1/apikeys
+        run: |
+          runtime="$RUNNER_TEMP/cplex-runtime"
+          mkdir -p "$runtime"
+          tar -xzf "$RUNNER_TEMP/cplex-runtime.tar.gz" -C "$runtime"
+          export PYTHONPATH="$runtime/python"
+          export CPLEX_STUDIO_DIR222="$runtime/studio"
+          if [[ -z "$CPLEX_STUDIO_KEY" ]]; then
+            unset CPLEX_STUDIO_KEY
+          fi
+          out_dir="$RUNNER_TEMP/milp-result"
+          printf 'MILP_RESULTS=%s\n' "$out_dir" >> "$GITHUB_ENV"
+          python -u milp_time_depentdent/run_vi_experiment.py \
+            --workbook MILP.xlsx \
+            --version 1 \
+            --instance "$MILP_INSTANCE" \
+            --trucks "$MILP_TRUCKS" \
+            --drones "$MILP_DRONES" \
+            --time-limit-cap 17700 \
+            --out-dir "$out_dir"
+
+      - name: Upload MILP results
+        if: always() && env.MILP_RESULTS != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: milp-case-v1-${{ matrix.instance }}-${{ matrix.trucks }}t-${{ matrix.drones }}d
+          path: ${{ env.MILP_RESULTS }}
+          if-no-files-found: ignore
+          overwrite: true
+
+  collect:
+    name: Collect MILP summaries
+    if: always() && needs.plan.result == 'success'
+    needs: [plan, solve]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: milp-case-*
+          path: ${{ runner.temp }}/milp-artifacts
+
+      - name: Combine summary rows
+        env:
+          MILP_EXPECTED: ${{ needs.plan.outputs.count }}
+        run: |
+          python3 - <<'PY'
+          import csv
+          import os
+          from pathlib import Path
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          rows = []
+          for path in (temp / "milp-artifacts").glob("*/summary.csv"):
+              with path.open(newline="", encoding="utf-8-sig") as stream:
+                  rows.extend(csv.DictReader(stream))
+          if rows:
+              with (temp / "milp-summary.csv").open("w", newline="", encoding="utf-8-sig") as stream:
+                  writer = csv.DictWriter(stream, fieldnames=list(rows[0]))
+                  writer.writeheader()
+                  writer.writerows(sorted(rows, key=lambda r: (
+                      int(r["version"]), r["instance"], int(r["trucks"]), int(r["drones"])
+                  )))
+          expected = int(os.environ["MILP_EXPECTED"])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"Collected {len(rows)} of {expected} result rows.", file=summary)
+          if len(rows) != expected:
+              print("::warning::Some solve jobs did not upload a summary.csv.")
+          PY
+
+      - name: Upload combined summary
+        uses: actions/upload-artifact@v4
+        with:
+          name: milp-summary
+          path: ${{ runner.temp }}/milp-summary.csv
+          if-no-files-found: ignore
+          overwrite: true

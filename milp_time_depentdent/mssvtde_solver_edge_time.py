@@ -4,10 +4,14 @@ import time
 import argparse
 import os
 from pathlib import Path
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
+from docplex.mp.constants import EffortLevel, WriteLevel
 from docplex.mp.model import Model
 from docplex.mp.utils import DOcplexException
+
+
+DEFAULT_TRUCK_SLOT_SECONDS = 3600.0
 
 
 def calculate_distance(coord1, coord2):
@@ -227,7 +231,9 @@ def _load_drone_params(config: Dict[str, Any]):
     )
 
 
-def _load_technician_speed_files(instance_path: str, slot_seconds: float = 1800.0):
+def _load_technician_speed_files(instance_path: str, slot_seconds: float = DEFAULT_TRUCK_SLOT_SECONDS):
+    if not math.isfinite(slot_seconds) or slot_seconds <= 0:
+        raise ValueError("technician.slot_seconds must be finite and positive")
     base = Path(instance_path)
     vmax_path = base.with_name(base.stem + ".vmax_ij.txt")
     theta_path = base.with_name(base.stem + ".theta_ijl.txt")
@@ -283,14 +289,14 @@ def tech_arrival_time_from_depart(dist_to_travel, depart_time, time_intervals_T,
         idx = L - 1
 
     while dist_left > 1e-9:
-        v = v_by_interval[min(idx, L - 1)]
+        v = v_by_interval[idx]
         if v <= 1e-12:
             return float("inf")
 
-        if idx >= L:
-            t += dist_left / v
-            dist_left = 0.0
-            break
+        # The final speed applies indefinitely, including departures after
+        # the last boundary.
+        if idx == L - 1:
+            return t + dist_left / v
 
         nextT = time_intervals_T[idx + 1]
         dt = max(0.0, nextT - t)
@@ -372,6 +378,31 @@ def build_tech_breakpoints(dist_to_travel, time_intervals_T, v_by_interval, hori
     at = [tech_arrival_time_from_depart(dist_to_travel, t, time_intervals_T, v_by_interval) for t in uniq]
     return uniq, at
 
+
+def _add_route_mip_start(mdl, routes, truck_vars, drone_vars, num_customers):
+    start = mdl.new_solution()
+    customers = []
+    for fleet, (arcs, visits, used) in zip(("truck", "drone"), (truck_vars, drone_vars)):
+        for vehicle, trips in enumerate(routes[fleet]):
+            for trip, nodes in enumerate(trips, 1):
+                if len(nodes) < 3 or nodes[0] != 0 or nodes[-1] != 0 or 0 in nodes[1:-1]:
+                    raise ValueError(f"Invalid start route for {fleet} {vehicle}, trip {trip}")
+                customers.extend(nodes[1:-1])
+                try:
+                    start.add_var_value(used[vehicle, trip], 1)
+                    for i, j in zip(nodes, nodes[1:]):
+                        start.add_var_value(arcs[i, j, vehicle, trip], 1)
+                        start.add_var_value(visits[j, vehicle, trip], 1)
+                except KeyError as exc:
+                    raise ValueError(f"Start contains an unavailable {fleet} trip or arc: {exc}") from exc
+    if sorted(customers) != list(range(1, num_customers + 1)):
+        raise ValueError("The MIP start must visit every customer exactly once")
+    mdl.add_mip_start(
+        start, write_level=WriteLevel.DiscreteVars,
+        complete_vars=True, effort_level=EffortLevel.SolveMIP,
+    )
+
+
 def solve(
     config_path: str,
     instance_path: str,
@@ -386,9 +417,19 @@ def solve(
     cplex_workdir: str = "",
     cplex_memory_emphasis: bool = False,
     verbose: bool = False,
+    valid_inequalities: bool = False,
+    mip_start_routes=None,
+    truck_count: Optional[int] = None,
+    drone_count: Optional[int] = None,
 ) -> Dict[str, Any]:
     t0 = time.time()
     config, num_technicians, num_drones, customer_raw_data = load_data(config_path, instance_path)
+    if truck_count is not None:
+        num_technicians = truck_count
+    if drone_count is not None:
+        num_drones = drone_count
+    if min(num_technicians, num_drones) < 0 or num_technicians + num_drones == 0:
+        raise ValueError("Fleet sizes must be nonnegative with at least one vehicle")
     num_customers = len(customer_raw_data)
 
     N_nodes_idx = list(range(num_customers + 1))
@@ -405,14 +446,17 @@ def solve(
         coords[c["id"]] = (c["x"], c["y"])
 
     weights = {c["id"]: c["w"] for c in customer_raw_data}
-    Wmax_tech = float(config.get("technician", {}).get("M_t (kg)", 1000.0))
+    tech_cfg = config.get("technician", {})
+    Wmax_tech = float(tech_cfg.get("M_t (kg)", 70.0))
     sigma_tech = {c["id"]: c["sigma_tech"] for c in customer_raw_data}
     sigma_drone = {c["id"]: c["sigma_drone"] for c in customer_raw_data if c["id"] in C_A_idx}
 
     default_Wi = config.get("cold_chain", {}).get("Wi_max_default", 3600.0)
     Wi_limit = {c["id"]: (c["Wi_limit"] if c["Wi_limit"] is not None else default_Wi) for c in customer_raw_data}
 
-    V_ij_base_map, theta_ij_l_map, time_intervals_T, L = _load_technician_speed_files(instance_path)
+    V_ij_base_map, theta_ij_l_map, time_intervals_T, L = _load_technician_speed_files(
+        instance_path, float(tech_cfg.get("slot_seconds", DEFAULT_TRUCK_SLOT_SECONDS))
+    )
 
     (
         h_drone,
@@ -476,13 +520,7 @@ def solve(
     if missing_drone_times:
         raise ValueError("Missing required drone travel times.")
 
-    tech_horizon_extend = float(config.get("technician", {}).get("horizon_extend_sec", 0.0))
-    tech_horizon_end = time_intervals_T[-1] + tech_horizon_extend
-    if tech_horizon_end < time_intervals_T[-1]:
-        tech_horizon_end = time_intervals_T[-1]
-
-    BP_T = {}
-    BP_AT = {}
+    tech_edge_speeds = {}
     for i in N_nodes_idx:
         for j in N_nodes_idx:
             if i == j:
@@ -495,15 +533,29 @@ def solve(
             missing_slots = [l for l in range(L) if l not in theta_map_ij]
             if missing_slots:
                 raise ValueError(f"Missing theta_ijl slots for edge {(i, j)}: {missing_slots}")
-            v_ij_by_interval = [theta_map_ij[l] * V_ij_base_map[i, j] for l in range(L)]
-            bp_t, bp_at = build_tech_breakpoints(
-                d_matrix[i, j],
-                time_intervals_T,
-                v_ij_by_interval,
-                tech_horizon_end,
-            )
-            BP_T[i, j] = bp_t
-            BP_AT[i, j] = bp_at
+            speeds = [theta_map_ij[l] * V_ij_base_map[i, j] for l in range(L)]
+            if any(not math.isfinite(speed) or speed <= 0 for speed in speeds):
+                raise ValueError(f"Truck speeds must be finite and positive for edge {(i, j)}")
+            tech_edge_speeds[i, j] = speeds
+
+    # A truck visits at most n customers over at most n trips, with no waiting.
+    # Its route therefore has at most 2n legs and uses each service time at most once.
+    max_leg_time = max(
+        (d_matrix[edge] / min(speeds) for edge, speeds in tech_edge_speeds.items()),
+        default=0.0,
+    )
+    tech_route_time_bound = 2 * num_customers * max_leg_time + sum(sigma_tech.values())
+    tech_horizon_end = max(
+        time_intervals_T[-1] + max(0.0, float(tech_cfg.get("horizon_extend_sec", 0.0))),
+        tech_route_time_bound,
+    )
+
+    BP_T = {}
+    BP_AT = {}
+    for edge, speeds in tech_edge_speeds.items():
+        BP_T[edge], BP_AT[edge] = build_tech_breakpoints(
+            d_matrix[edge], time_intervals_T, speeds, tech_horizon_end
+        )
     pre_time = time.time() - pre_t0
 
     mdl = Model(name="MSSVTDE")
@@ -880,6 +932,39 @@ def solve(
 
         mdl.add_constraint(W_vars[i] <= Wi_limit[i], ctname=f"wait_cap_{i}")
 
+    if valid_inequalities:
+        fleet_count = num_technicians + num_drones
+        if fleet_count and num_customers:
+            min_service = min((*sigma_tech.values(), *sigma_drone.values()))
+            mdl.add_constraint(Cmax_var >= math.ceil(num_customers / fleet_count) * min_service, ctname="VI1")
+
+        truck_durations = {edge: d_matrix[edge] / max(speeds) for edge, speeds in tech_edge_speeds.items()}
+        for k in K_techs_idx:
+            mdl.add_constraint(
+                Cmax_var >= mdl.sum(
+                    X_vars[i, j, k, r] * (duration + sigma_tech.get(j, 0))
+                    for (i, j), duration in truck_durations.items() for r in RT_trips_idx
+                ),
+                ctname=f"VI2_{k}",
+            )
+        for d in D_drones_idx:
+            mdl.add_constraint(
+                Cmax_var >= mdl.sum(
+                    Y_vars[i, j, d, r] * (duration + sigma_drone.get(j, 0))
+                    for (i, j), duration in T_drone.items() if i != j for r in R_trips_idx
+                ),
+                ctname=f"VI3_{d}",
+            )
+
+    if mip_start_routes is not None:
+        if len(mip_start_routes["truck"]) != num_technicians or len(mip_start_routes["drone"]) != num_drones:
+            raise ValueError("MIP start fleet sizes must match the instance")
+        _add_route_mip_start(
+            mdl, mip_start_routes,
+            (X_vars, Vtech_in, Utech_trip), (Y_vars, Vdrone_in, Udrone_trip),
+            num_customers,
+        )
+
     mdl.set_time_limit(time_limit)
     if cplex_threads > 0:
         mdl.parameters.threads.set(int(cplex_threads))
@@ -1053,9 +1138,20 @@ def solve(
                 value = None
             if value is not None:
                 solve_details[attr] = str(value) if attr in {"status", "problem_type"} else value
+    best_bound = solve_details.get("best_bound")
+    # DOcplex can return no incumbent on a solver limit while CPLEX still has a bound.
+    try:
+        native_bound = mdl.get_cplex().solution.MIP.get_best_objective()
+        if math.isfinite(native_bound) and abs(native_bound) < 1e20:
+            best_bound = native_bound
+    except Exception:
+        pass
+    if best_bound is not None and (not math.isfinite(best_bound) or abs(best_bound) >= 1e20):
+        best_bound = None
     result = {
         "status": str(status),
         "objective_Cmax": float(obj_value) if obj_value is not None else None,
+        "best_bound": best_bound,
         "total_wait_time": float(total_wait_time) if total_wait_time is not None else None,
         "routes_tech": routes_tech,
         "routes_drone": routes_drone,
@@ -1075,6 +1171,7 @@ def solve(
         "solve_time_sec": round(time.time() - t0, 3),
         "instance": instance_path,
     }
+    mdl.end()
     return result
 
 
