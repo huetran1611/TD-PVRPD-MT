@@ -89,6 +89,13 @@ phút. V1 có MIP Start giữ giới hạn CPLEX 600 giây. Các lượt dài ch
 tối đa 17.700 giây để dành thời gian chuẩn bị và tải kết quả. Kết quả từng
 job và bảng `summary.csv` được tải lên tab Artifacts của lần chạy tương ứng.
 
+Cả hai workflow dừng mỗi tiến trình giải MILP khi RAM thực dùng đạt
+8.192 MiB (8 GiB, tính chung Python và CPLEX). CPLEX đang tối ưu được yêu
+cầu dừng để trả lại nghiệm và cận dưới hiện có. Nếu tiến trình đang dựng
+mô hình hoặc không phản hồi kịp, runner dừng tiến trình và vẫn ghi
+`memory limit exceeded` vào báo cáo. Báo cáo có thêm giới hạn RAM và
+đỉnh RAM quan sát được, tính theo MiB.
+
 ## Yêu Cầu Môi Trường
 
 Cần Python có `docplex` và CPLEX Python API. File `run_parallel_fixed_batch.py` hiện ưu tiên CPLEX Studio ở:

@@ -4,6 +4,7 @@ import time
 import argparse
 import os
 from pathlib import Path
+from threading import Event, Thread
 from typing import Dict, Any, List, Optional
 
 from docplex.mp.constants import EffortLevel, WriteLevel
@@ -403,6 +404,34 @@ def _add_route_mip_start(mdl, routes, truck_vars, drone_vars, num_customers):
     )
 
 
+def _solve_with_stop_request(mdl, verbose, stop_requested, solve_started):
+    if stop_requested is None:
+        return mdl.solve(log_output=verbose)
+
+    from cplex import Aborter
+
+    aborter = mdl.get_cplex().use_aborter(Aborter())
+    finished = Event()
+
+    def watch_stop_request():
+        while not finished.wait(0.1):
+            if stop_requested.is_set():
+                aborter.abort()
+                return
+
+    watcher = Thread(target=watch_stop_request, daemon=True)
+    watcher.start()
+    try:
+        if solve_started is not None:
+            solve_started.set()
+        if stop_requested.is_set():
+            return None
+        return mdl.solve(log_output=verbose)
+    finally:
+        finished.set()
+        watcher.join()
+
+
 def solve(
     config_path: str,
     instance_path: str,
@@ -421,6 +450,8 @@ def solve(
     mip_start_routes=None,
     truck_count: Optional[int] = None,
     drone_count: Optional[int] = None,
+    stop_requested=None,
+    solve_started=None,
 ) -> Dict[str, Any]:
     t0 = time.time()
     config, num_technicians, num_drones, customer_raw_data = load_data(config_path, instance_path)
@@ -994,7 +1025,7 @@ def solve(
     memory_start_mb = _get_memory_usage_mb()
 
     try:
-        solution = mdl.solve(log_output=verbose)
+        solution = _solve_with_stop_request(mdl, verbose, stop_requested, solve_started)
         status = mdl.get_solve_status()
         solution_available = solution is not None
         if solution is not None:

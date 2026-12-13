@@ -13,9 +13,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from concurrent.futures import ProcessPoolExecutor, as_completed
+import time
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
@@ -29,6 +31,7 @@ LONG_LIMIT_SECONDS = 18000
 ROUTE_PATTERN = re.compile(r"(Truck|Drone)\s+(\d+),\s*trip\s+(\d+):\s*(.*)", re.IGNORECASE)
 SUMMARY_FIELDS = (
     "version", "instance", "trucks", "drones", "time_limit_sec",
+    "memory_limit_mib", "peak_rss_mib",
     "start_source", "start_objective", "status", "solution", "objective", "best_bound", "result",
 )
 
@@ -184,11 +187,15 @@ def task_record(case, version, time_limit_cap=None):
     )
 
 
-def _run_case(case, version, output, initializer, time_limit_cap=None):
+def _case_stem(case, version):
+    return f"v{version}_{case.instance}_{case.trucks}truck_{case.drones}drone"
+
+
+def _run_case(case, version, output, initializer, time_limit_cap=None, stop_requested=None, solve_started=None):
     from mssvtde_solver_edge_time import solve
 
     record = task_record(case, version, time_limit_cap)
-    stem = f"v{version}_{case.instance}_{case.trucks}truck_{case.drones}drone"
+    stem = _case_stem(case, version)
     result_path = output / f"{stem}.json"
     log_path = output / f"{stem}.log"
     record["result"] = result_path.name
@@ -202,6 +209,7 @@ def _run_case(case, version, output, initializer, time_limit_cap=None):
                 str(output / CONFIG.name), str(instance), time_limit=record["time_limit_sec"],
                 cplex_threads=1, verbose=log, valid_inequalities=True, mip_start_routes=start,
                 truck_count=case.trucks, drone_count=case.drones,
+                stop_requested=stop_requested, solve_started=solve_started,
             )
         details = solved["solve_details"]
         status = solved["status"]
@@ -213,9 +221,72 @@ def _run_case(case, version, output, initializer, time_limit_cap=None):
             if solved["solution_available"] else None,
             total_wait_time=solved["total_wait_time"], solve_time_sec=solved["solve_time_sec"],
             extraction_warnings=solved["extraction_warnings"],
+            peak_rss_mib=solved.get("memory_end_mb", {}).get("peak_rss_mb"),
         )
     except Exception as error:
         record["error"] = f"{type(error).__name__}: {error}"
+    _write_json(result_path, record)
+    return record
+
+
+def _process_peak_rss_mib(pid):
+    try:
+        with Path(f"/proc/{pid}/status").open(encoding="ascii", errors="replace") as status:
+            for line in status:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) / 1024
+    except (FileNotFoundError, ProcessLookupError):
+        pass
+    return 0.0
+
+
+def _run_case_with_memory_limit(case, version, output, initializer, time_limit_cap, *, memory_limit_mib):
+    context = multiprocessing.get_context("spawn")
+    stop_requested = context.Event()
+    solve_started = context.Event()
+    worker = context.Process(
+        target=_run_case,
+        args=(case, version, output, initializer, time_limit_cap, stop_requested, solve_started),
+    )
+    peak_rss = 0.0
+    stop_at = None
+    worker.start()
+    try:
+        while worker.is_alive():
+            peak_rss = max(peak_rss, _process_peak_rss_mib(worker.pid))
+            if peak_rss >= memory_limit_mib and stop_at is None:
+                stop_at = time.monotonic()
+                stop_requested.set()
+                print(f"{_case_stem(case, version)}: reached {peak_rss:.1f} MiB RAM", flush=True)
+            if stop_at is not None:
+                # Only a running optimizer can return an incumbent after an abort.
+                if not solve_started.is_set() or time.monotonic() - stop_at >= 5:
+                    break
+            worker.join(timeout=0.25)
+    finally:
+        if worker.is_alive():
+            worker.terminate()
+            worker.join(timeout=2)
+            if worker.is_alive():
+                worker.kill()
+        worker.join()
+        exitcode = worker.exitcode
+        worker.close()
+
+    result_path = output / f"{_case_stem(case, version)}.json"
+    if result_path.is_file():
+        record = json.loads(result_path.read_text(encoding="utf-8"))
+    else:
+        record = task_record(case, version, time_limit_cap)
+        record["result"] = result_path.name
+        if stop_at is None:
+            record["error"] = f"MILP worker exited with code {exitcode} before writing a result"
+    peak_rss = max(peak_rss, record.get("peak_rss_mib") or 0.0)
+    if stop_at is not None or peak_rss >= memory_limit_mib:
+        if result_path.is_file():
+            record["solver_status"] = record["status"]
+        record["status"] = "memory limit exceeded"
+    record.update(memory_limit_mib=memory_limit_mib, peak_rss_mib=round(peak_rss, 3))
     _write_json(result_path, record)
     return record
 
@@ -241,6 +312,7 @@ def main():
     parser.add_argument("--trucks", type=int, help="Filter the selected configurations by truck count")
     parser.add_argument("--drones", type=int, help="Filter the selected configurations by drone count")
     parser.add_argument("--time-limit-cap", type=int, help="Optional CPLEX limit in seconds below the experiment limits")
+    parser.add_argument("--memory-limit-mib", type=int, help="Stop a Linux solver worker at this peak RSS (MiB)")
     parser.add_argument("--v4-source", type=Path, default=V4_SOURCE)
     parser.add_argument("--compiler", default="g++")
     mode = parser.add_mutually_exclusive_group()
@@ -262,6 +334,9 @@ def main():
         cases = [case for case in cases if case.drones == args.drones]
     if args.time_limit_cap is not None and args.time_limit_cap <= 0:
         parser.error("--time-limit-cap must be positive")
+    if args.memory_limit_mib is not None:
+        if args.memory_limit_mib <= 0 or not Path("/proc/self/status").is_file():
+            parser.error("--memory-limit-mib requires a positive limit and Linux /proc")
     if not cases:
         parser.error("No configurations to run")
     for name in {case.instance for case in cases}:
@@ -305,9 +380,15 @@ def main():
                 check=True,
             )
         results = []
-        with ProcessPoolExecutor(max_workers=5, mp_context=multiprocessing.get_context("spawn")) as pool:
+        if args.memory_limit_mib is None:
+            run_case = _run_case
+            executor = ProcessPoolExecutor(max_workers=5, mp_context=multiprocessing.get_context("spawn"))
+        else:
+            run_case = partial(_run_case_with_memory_limit, memory_limit_mib=args.memory_limit_mib)
+            executor = ThreadPoolExecutor(max_workers=5)
+        with executor as pool:
             futures = {
-                pool.submit(_run_case, case, version, output, initializer, args.time_limit_cap): (case, version)
+                pool.submit(run_case, case, version, output, initializer, args.time_limit_cap): (case, version)
                 for case in cases for version in versions
             }
             for future in as_completed(futures):
@@ -317,7 +398,7 @@ def main():
                     case, version = futures[future]
                     record = task_record(case, version, args.time_limit_cap)
                     record["error"] = f"{type(error).__name__}: {error}"
-                    record["result"] = f"v{version}_{case.instance}_{case.trucks}truck_{case.drones}drone.json"
+                    record["result"] = f"{_case_stem(case, version)}.json"
                     _write_json(output / record["result"], record)
                 results.append(record)
                 _write_summary(output, results)
